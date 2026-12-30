@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import User from "../models/user.model";
-import genToken from "../configs/token";
+import User from "../models/user.model.js";
+import genToken from "../configs/token.js";
+import tokenBlackListModel from "../models/tokenBlackList.model.js";
 
 export const signup = async (req, res, next) => {
     try {
@@ -45,7 +46,7 @@ export const signup = async (req, res, next) => {
             password: hashedPassword,
         });
 
-        const token = genToken(user._id);
+        const token = await genToken(user._id);
 
         res.cookie("token", token, {
             httpOnly: true,
@@ -106,7 +107,7 @@ export const login = async (req, res, next) => {
             });
         }
 
-        const token = genToken(user._id);
+        const token = await genToken(user._id);
 
         res.cookie("token", token, {
             httpOnly: true,
@@ -118,6 +119,96 @@ export const login = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             message: "Login successful",
+            user: {
+                _id: user._id,
+                name: user.name,
+                username: user.username,
+                email: user.email,
+                img: user.img,
+                bio: user.bio,
+                isOnline: user.isOnline,
+                lastSeen: user.lastSeen,
+                createdAt: user.createdAt,
+                updatedAt: user.updatedAt,
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const logout = async (req, res, next) => {
+    try {
+        const token = req.cookies?.token || req.headers.authorization?.split(" ")[1];
+
+        if (!token) {
+            return res.status(401).json({
+                message: "unauthorized"
+            })
+        }
+        
+        if (token) {
+            const decoded = jwt.decode(token);
+            const expiresAt = decoded?.exp
+                ? new Date(decoded.exp * 1000)
+                : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+            await tokenBlackListModel.updateOne(
+                { token },
+                { $setOnInsert: { token, expiresAt } },
+                { upsert: true }
+            );
+        }
+
+        res.clearCookie("token", {
+            httpOnly: true,
+            sameSite: "None",
+            secure: false,
+            
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Logout successful",
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+
+export const getMe = async (req, res, next) => {
+    try {
+        const token = req.cookies?.token || req.headers.authorization?.split(" ")[1];
+
+        if (!token) {
+            return res.status(401).json({
+                success: false,
+                message: "Unauthorized: Token not found",
+            });
+        }
+
+        const isBlacklisted = await tokenBlackListModel.findOne({ token });
+        if (isBlacklisted) {
+            return res.status(401).json({
+                success: false,
+                message: "Unauthorized: Token is blacklisted",
+            });
+        }
+
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+        const user = await User.findById(decoded.userId);
+
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
             user: {
                 _id: user._id,
                 name: user.name,
